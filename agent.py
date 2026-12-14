@@ -68,7 +68,7 @@ def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏�
     answer = ""
     turns = 1
     while response.stop_reason == "tool_use" and turns < MAX_TOOL_CALLS:
-        messages.append({"role": "assistant", "content": text_of(response)})
+        messages.append({"role": "assistant", "content": response.content})
         messages.append({"role": "user", "content": tool_results(response)})
         answer = text_of(response)
         response = client.messages.create(
@@ -76,7 +76,7 @@ def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏�
             thinking={"type": "adaptive"}, tools=tools, messages=messages,
         )
         turns += 1
-
+    answer = text_of(response)
     return answer
 
 
@@ -119,17 +119,35 @@ def build_tools() -> List[Dict[str, Any]]:                 # ✏️ Build 1, ste
                 "type": "object",
                 "properties": {
                     "flight_no": {"type": "string"},
-                    "date": {"type": "string", "description": "MM/DD/YYYY"},
+                    "date": {"type": "string", "description": "YYYY-MM-DD"},
                 },
                 "required": ["flight_no", "date"],
             },
         },
         {
             "name": "search_alternatives",
-            "description": "search",
+            "description": (
+                "Find rebooking options on other Larkspur flights for the disrupted segment of "
+                "a booking. Call it after lookup_booking has confirmed the reservation and "
+                "get_flight_status shows the segment is cancelled, diverted or delayed enough "
+                "that the customer may want to move, and before you offer any flight or call "
+                "hold_seat. Never name an alternative flight from memory. You pass only the PNR: "
+                "origin, destination, date, cabin and party size are read from the booking, and "
+                "the current flight is excluded. Returns ranked options, each with an option_id "
+                "(the only valid input to hold_seat), flights, date, departure and arrival times, "
+                "stops, cabin, seats_available and operating carrier. It also returns options "
+                "excluded and why, plus any other-cabin options. An empty options list means "
+                "nothing is available: say so, or escalate. Do not invent a flight."
+            ),
             "input_schema": {
                 "type": "object",
-                "properties": {"pnr": {"type": "string"}},
+                "properties": {
+                    "pnr": {
+                        "type": "string",
+                        "description": "The confirmation code of a booking already retrieved with "
+                                       "lookup_booking, e.g. K7PQ2M.",
+                    },
+                },
                 "required": ["pnr"],
             },
         },

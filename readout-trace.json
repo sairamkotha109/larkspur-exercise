@@ -1,0 +1,21 @@
+{
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_names": [
+    "lookup_booking",
+    "get_flight_status"
+  ],
+  "saw_thinking": true,
+  "used_format": false,
+  "used_tool_choice_none": false,
+  "streamed": false,
+  "deltas_seen": 0,
+  "tokens": {
+    "input": 9472,
+    "output": 673,
+    "cache_read": 0,
+    "cache_write": 0
+  },
+  "cache_hit_ratio": null,
+  "elapsed": 6.6
+}
