@@ -16,7 +16,8 @@ from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
 
 MAX_TOOL_CALLS = 8  # Larkspur's own build capped the loop here; then a human takes over.
 
-TONE_ADDENDUM = ""                       # ✏️ Build 4, step 4.1, intelligence goal
+TONE_ADDENDUM = "If a customer is abusive or makes a legal threat, do not continue with normal disruption handling. Escalate immediately to a human agent. after escalating, don't promise how or when a human will follow up."                       # ✏️ Build 4, step 4.1, intelligence goal
+## TONE_ADDENDUM = ""                       # ✏️ Build 4, step 4.1, intelligence goal
 
 
 # ── The two functions behind the tools I added (Build 2, step 2.1) ───────────
