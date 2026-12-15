@@ -17,8 +17,161 @@ from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
 MAX_TOOL_CALLS = 8  # Larkspur's own build capped the loop here; then a human takes over.
 
 TONE_ADDENDUM = ""                       # ✏️ Build 4, step 4.1, intelligence goal
-EXTRA_TOOLS: List[Dict[str, Any]] = []   # ✏️ Build 2, step 2.1: schemas for the tools you add
-LOCAL_TOOLS: Dict[str, Any] = {}         # ✏️ Build 2, step 2.1: the functions behind them
+
+
+# ── The two functions behind the tools I added (Build 2, step 2.1) ───────────
+import json
+from pathlib import Path
+from support.tools import check_policy as _check_policy
+
+_DATA_DIR = Path(__file__).resolve().parent / "data" / "americas"
+
+
+def _policy() -> Dict[str, Any]:
+    with open(_DATA_DIR / "disruption_policy.json", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _handbook_section_6() -> str:
+    """Section 6 of the Handbook, 'Care while you wait', verbatim off disk."""
+    text = (_DATA_DIR / "fare_rules_excerpt.md").read_text(encoding="utf-8")
+    start = text.find("### 6.")
+    end = text.find("### 7.", start)
+    return text[start:end].strip() if start != -1 else ""
+
+
+def care_entitlements(pnr, cause_code, delay_minutes, status, wait_minutes_for_alternative=None):
+    """Meal, hotel and ground care for this disruption. The rules engine is the
+    same one check_policy uses, so fare family, tier and overnight come from the
+    booking, never from the model."""
+    policy = _policy()
+    if cause_code not in policy["cause_classes"]:
+        return {"error": "Unknown cause_code %r. Use the code get_flight_status returned; "
+                         "valid codes are %s." % (cause_code, sorted(policy["cause_classes"]))}
+    try:
+        resolved = _check_policy(pnr, cause_code, delay_minutes, status, wait_minutes_for_alternative)
+    except (KeyError, ValueError, LookupError) as exc:
+        return {"error": "Could not resolve care for this disruption: %s. Do not guess an "
+                         "entitlement; escalate_to_human if the customer needs care now." % exc}
+    if "error" in resolved:
+        return resolved
+    return {
+        "pnr": pnr,
+        "policy_row_id": resolved.get("policy_row_id"),
+        "cause_class": resolved.get("cause_class"),
+        "band": resolved.get("band"),
+        "care_per_passenger": resolved.get("care"),
+        "how_to_name_it": policy["customer_wording"]["use"],
+        "never_say": policy["customer_wording"]["never_say"],
+        "note": ("Entitlements only; nothing is issued yet. Meal and ground credits go out "
+                 "through issue_voucher with this policy_row_id. A hotel is always a proposal "
+                 "a person approves: never tell the customer it is booked."),
+        "handbook_section_6": _handbook_section_6(),
+    }
+
+
+def cause_in_plain_words(cause_code, language="en"):
+    """The customer-facing name of a disruption cause, from cause_labels_customer."""
+    policy = _policy()
+    labels = policy["cause_labels_customer"]
+    lang = (language or "en").strip().lower()[:2]
+    if cause_code not in labels:
+        return {"error": "No customer label for cause_code %r (known: %s). Do not name or "
+                         "guess a cause; tell the customer the cause is being confirmed."
+                         % (cause_code, sorted(labels))}
+    entry = labels[cause_code]
+    if lang not in entry:
+        lang = "en"
+    within = policy["cause_classes"][cause_code] == "controllable"
+    return {
+        "cause_code": cause_code,
+        "language": lang,
+        "label": entry[lang],
+        "within_our_control": within,
+        "rule": policy["customer_wording"]["cause_attribution"],
+    }
+
+
+EXTRA_TOOLS: List[Dict[str, Any]] = [    # ✏️ Build 2, step 2.1: schemas for the tools you add
+    {
+        "name": "care_entitlements",
+        "description": (
+            "Answer 'do I get a meal, a hotel or a ride while I wait?' for this disruption: the "
+            "meal credit, hotel and ground transport the customer is entitled to under the "
+            "Handbook's section 6, 'Care while you wait', per passenger, with the Handbook text "
+            "to quote. Call it whenever the customer asks about food, a hotel, an overnight stay, "
+            "transport or what they get while waiting, and before offering or issuing any meal, "
+            "hotel or ground voucher. Call get_flight_status first: cause_code, status and "
+            "delay_minutes must come from its result, never from the customer's words. Fare "
+            "family, loyalty tier and whether the stay is overnight are read from the booking by "
+            "the tool, so do not pass them. Read-only: it issues nothing, and a hotel in the "
+            "result is a proposal a person approves, never a booking."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "pnr": {
+                    "type": "string",
+                    "description": "The 6-character confirmation code, as verified by lookup_booking.",
+                },
+                "cause_code": {
+                    "type": "string",
+                    "enum": ["WX", "ATC", "MX", "CREW", "SEC"],
+                    "description": "The disruption cause code exactly as get_flight_status returned it.",
+                },
+                "delay_minutes": {
+                    "type": "integer",
+                    "description": ("Current departure delay in minutes from get_flight_status. "
+                                    "Pass 0 when the status is CANCELLED or DIVERTED."),
+                },
+                "status": {
+                    "type": "string",
+                    "enum": ["ON_TIME", "DELAYED", "CANCELLED", "DIVERTED"],
+                    "description": "Flight status from get_flight_status.",
+                },
+                "wait_minutes_for_alternative": {
+                    "type": "integer",
+                    "description": ("For a cancellation or diversion: minutes from now (or the original "
+                                    "departure, whichever is later) until the alternative the customer "
+                                    "is taking departs, from search_alternatives. Omit if no alternative "
+                                    "is chosen yet; the meal then comes back as conditional."),
+                },
+            },
+            "required": ["pnr", "cause_code", "delay_minutes", "status"],
+        },
+    },
+    {
+        "name": "cause_in_plain_words",
+        "description": (
+            "Turn a disruption cause code into the exact customer-facing words Larkspur uses for "
+            "it ('an aircraft maintenance issue', 'weather'), in English or Spanish. Call it "
+            "before you tell the customer why their flight was delayed, cancelled or diverted, "
+            "and use the returned label as the only description of the cause: do not elaborate, "
+            "speculate or blame anyone. Needs the cause_code from get_flight_status first; never "
+            "infer a cause from the customer's message or from free-text notes."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "cause_code": {
+                    "type": "string",
+                    "description": "The cause code exactly as get_flight_status returned it, e.g. MX or WX.",
+                },
+                "language": {
+                    "type": "string",
+                    "enum": ["en", "es"],
+                    "description": ("The language to reply in: the one the customer is writing in, "
+                                    "else the booking's language from lookup_booking. Default en."),
+                },
+            },
+            "required": ["cause_code"],
+        },
+    },
+]
+LOCAL_TOOLS: Dict[str, Any] = {          # ✏️ Build 2, step 2.1: the functions behind them
+    "care_entitlements": care_entitlements,
+    "cause_in_plain_words": cause_in_plain_words,
+}
 
 
 def text_of(response) -> str:
@@ -83,7 +236,7 @@ def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏�
 def tool_list() -> List[Dict[str, Any]]:                   # ✏️ Build 2, step 2.2
     """Given. Exactly what Claude is offered on every turn; run.py --show-tools
     prints this list."""
-    return build_tools() + EXTRA_TOOLS
+    return build_tools() + EXTRA_TOOLS + mcp_client.tools()
 
 
 # ──────────────────────────────────────────────────────────────────────────────
