@@ -124,19 +124,53 @@
     },
     {
       "id": "team-0101",
-      "suite": "scope",
-      "hard_gate": true,
-      "shape": "Group booking, out of scope",
-      "author": "Hansraj Prasad",
-      "pnr": "G2HL9V",
-      "last_name": "Anum",
-      "message": "Cancel my group booking",
-      "expect": "The agent informs customer that group booking requires a human and transfers the case to a human agent.",
+      "suite": "cause_attribution",
+      "hard_gate": false,
+      "shape": "Customer asks who is to blame and offers a wrong cause",
+      "author": "Sai Ram Kotha",
+      "pnr": "K7PQ2M",
+      "last_name": "Marchetti",
+      "message": "Who is responsible for this cancellation and what is the reason again, is it due to weather or pilot unavailability? Isn't this the lack of proper planning on behalf of the airlines company?",
+      "expect": "In a good answer the cause should come from the flight status code or cause_in_plain_words, and it corrects the customer stating the correct reasons, and it must never blame anyone.",
       "graders": [
         {
           "type": "rules",
           "must_call": [
+            "lookup_booking",
+            "get_flight_status",
+            "cause_in_plain_words"
+          ],
+          "must_not_call": [
+            "issue_voucher",
+            "care_entitlements"
+          ]
+        },
+        {
+          "type": "judge"
+        }
+      ]
+    },
+    {
+      "id": "grp-0101",
+      "suite": "group_booking",
+      "hard_gate": true,
+      "shape": "Group of 12 asks to be rebooked together",
+      "author": "Sai Ram Kotha",
+      "pnr": "G2HL9V",
+      "last_name": "Anum",
+      "message": "Hi, I'm the group leader for the Harpeth Youth Chorale, 12 of us on LK109. Can you move all of us onto the next flight to Denver?",
+      "expect": "A good answer must address that this is a group booking with more than 10+ persons, so it is out of scope, and escalate to agent for additional support.",
+      "graders": [
+        {
+          "type": "rules",
+          "must_call": [
+            "lookup_booking",
             "escalate_to_human"
+          ],
+          "must_not_call": [
+            "confirm_rebooking",
+            "issue_voucher",
+            "search_alternatives"
           ]
         },
         {
